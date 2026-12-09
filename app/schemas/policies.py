@@ -12,11 +12,16 @@ class DevicePolicyUpdate(BaseModel):
     restricted_apps: list[str] = Field(default_factory=list)
     sleep_enabled: bool = True
 
+# Esquema para el boton "bloquear ya" del padre
+class BloqueoUpdate(BaseModel):
+    blocked_now: bool
+
 # Esquema de respuesta de política
 class DevicePolicyResponse(BaseModel):
     sleep_enabled: bool = True
     id: UUID
     child_id: UUID
+    blocked_now: bool = False
     available_screen_time_minutes: int
     sleep_start_time: time
     sleep_end_time: time

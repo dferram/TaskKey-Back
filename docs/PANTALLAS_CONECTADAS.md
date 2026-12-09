@@ -11,7 +11,10 @@ El frontend `Taskey-Front` consume la API para los datos de negocio; no devuelve
 | Logros | GET `/actividad/mis-logros` | Objetivos y cumplimiento calculados por el servidor |
 | Progreso | GET `/actividad/mi-progreso-mensual` | Tres meses; verificadas/asignadas por mes de asignación UTC |
 | Avatar | GET `/actividad/avatares`, PUT `/actividad/mi-avatar` | Catálogo gratuito y selección persistida |
-| Restricciones | GET `/policies/catalogo/apps` | Catálogo común para ambas pantallas del padre |
+| Restricciones | GET `/policies/catalogo/apps` | Catálogo común para ambas pantallas del padre (incluye `package` real de Android por app) |
+| Bloqueo inmediato | PUT `/policies/{child_id}/bloqueo` | Botón "Bloquear ya"/"Desbloquear" en el perfil del hijo; flag `blocked_now` |
+| Agente del hijo | GET `/actividad/mi-politica` | Política completa + `blocked_now`, `sin_minutos` y `apps_bloqueadas` con paquetes reales |
+| Agente del hijo | POST `/actividad/consumo` | Débito atómico de minutos; `{event_id, minutes}` idempotente por `event_id`; responde el saldo real del servidor |
 
 Los endpoints `/actividad` requieren token del hijo y usan exclusivamente su identidad autenticada. Las políticas y el catálogo de aplicaciones requieren token del padre; la política valida propiedad del hijo.
 
@@ -25,7 +28,9 @@ Las recompensas son el historial de lo ganado al verificar tareas, no una tienda
 - La verificación bloquea la asignación durante la transacción, acredita una sola vez y guarda los valores de llaves/minutos ganados. Una asignación verificada no se puede reabrir. La notificación se envía después de confirmar la transacción.
 - Se guarda un horario por hijo. Eliminar lo desactiva mediante `sleep_enabled=false`; los cambios de restricciones conservan el resto de la política.
 - Las rutas antiguas de tabs reutilizan las pantallas conectadas.
-- No se implementa el bloqueo nativo del dispositivo ni consumo real de minutos.
+- `PUT /policies/{child_id}` y `PUT /policies/{child_id}/bloqueo` envían una push data-only `policy_changed` al hijo después del commit (no queda en el historial de notificaciones; es señal de sincronización para el agente).
+- `POST /actividad/consumo` bloquea la fila del hijo (`FOR UPDATE`), registra el evento con `ON CONFLICT (event_id) DO NOTHING` y debita con `GREATEST(0, ...)`: reintentos del mismo lote no descuentan dos veces.
+- El bloqueo nativo del dispositivo (Fase 5 del plan) sigue pendiente: requiere development build y módulo nativo Android.
 
 ## Base de datos y despliegue pendientes
 
@@ -35,6 +40,7 @@ Antes de usar este código contra Azure, revisar/aplicar en orden:
 
 1. `migrations/001_recompensas_logros_avatar.sql` (ya existía en el trabajo local).
 2. `migrations/002_pantallas_conectadas.sql` (color de tarea, horario habilitado y valores de premios acreditados).
+3. `migrations/003_bloqueo_dispositivo.sql` (`blocked_now` en `device_policies` y tabla `screen_time_events`).
 
 La segunda migración rellena los valores históricos de tareas verificadas usando los valores actuales de esas tareas; no reconstruye ediciones pasadas ni corrige saldos históricos. No ejecutarla sin revisar los datos existentes.
 

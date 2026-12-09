@@ -6,8 +6,9 @@ se construyó grepeando **cada** `SELECT`/`INSERT`/`UPDATE` del código (no se
 adivinó ningún nombre) para tener una referencia única contra la cual cruzar
 tu base real de Azure antes de desplegar.
 
-Las columnas marcadas **(nueva)** requieren correr `migrations/001_*.sql` y
-`migrations/002_*.sql` — sin eso, cualquier endpoint que las use responde 500.
+Las columnas marcadas **(nueva)** requieren correr `migrations/001_*.sql`,
+`migrations/002_*.sql` y `migrations/003_*.sql` — sin eso, cualquier endpoint
+que las use responde 500.
 
 ## `padres`
 | Columna | Usada en |
@@ -50,10 +51,20 @@ Las columnas marcadas **(nueva)** requieren correr `migrations/001_*.sql` y
 |---|---|
 | id, child_id | policies.py, hijos.py, tareas.py, actividad.py |
 | available_screen_time_minutes | policies.py, tareas.py, actividad.py |
-| sleep_start_time, sleep_end_time, sleep_days | policies.py |
-| restricted_apps (JSONB) | policies.py |
-| **sleep_enabled** (nueva, BOOLEAN DEFAULT TRUE) | policies.py |
+| sleep_start_time, sleep_end_time, sleep_days | policies.py, actividad.py |
+| restricted_apps (JSONB; ids de `APP_CATALOG`, no paquetes) | policies.py, actividad.py |
+| **sleep_enabled** (nueva en 002, BOOLEAN DEFAULT TRUE) | policies.py |
+| **blocked_now** (nueva en 003, BOOLEAN DEFAULT FALSE) | policies.py (/bloqueo), actividad.py (mi-politica) |
 | created_at, updated_at | policies.py |
+
+## `screen_time_events` **(nueva en 003)**
+| Columna | Usada en |
+|---|---|
+| id (UUID, default gen_random_uuid()) | actividad.py (/consumo) |
+| child_id → children(id) | actividad.py |
+| event_id (TEXT UNIQUE; idempotency key del dispositivo) | actividad.py |
+| minutes (INTEGER CHECK > 0) | actividad.py |
+| reported_at (TIMESTAMPTZ DEFAULT NOW()) | actividad.py |
 
 ## `device_tokens`
 | Columna | Usada en |
@@ -83,6 +94,7 @@ En `psql` contra tu instancia de Azure:
 \d device_policies
 \d device_tokens
 \d notificaciones
+\d screen_time_events
 ```
 
 Si alguna columna de esta tabla no aparece en el `\d` real (y no es una de las

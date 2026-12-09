@@ -49,10 +49,30 @@ def _parsear_connection_string(conn_str: str):
         endpoint += "/"
     return endpoint, parts.get("SharedAccessKeyName", ""), parts.get("SharedAccessKey", "")
 
-def _enviar_expo_push(tokens: list, titulo: str, mensaje: str, tipo: str, data_extra: Optional[Dict[str, Any]] = None):
+def _post_expo(messages: list):
     EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
-    
-    messages = [
+    try:
+        response = requests.post(
+            EXPO_PUSH_URL,
+            json=messages,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            timeout=(3, 10)
+        )
+        if response.status_code == 200:
+            results = response.json().get("data", [])
+            for i, result in enumerate(results):
+                token = messages[i].get("to", "?")
+                if result.get("status") == "ok":
+                    logger.info(f"Expo Push enviada a {token[:20]}...")
+                else:
+                    logger.error(f"Expo Push rechazada para {token[:20]}...: {result}")
+        else:
+            logger.error(f"Error Expo Push API ({response.status_code}): {response.text}")
+    except Exception as e:
+        logger.error(f"Error HTTP comunicando con Expo Push: {e}")
+
+def _enviar_expo_push(tokens: list, titulo: str, mensaje: str, tipo: str, data_extra: Optional[Dict[str, Any]] = None):
+    _post_expo([
         {
             "to": token,
             "title": titulo,
@@ -64,26 +84,77 @@ def _enviar_expo_push(tokens: list, titulo: str, mensaje: str, tipo: str, data_e
             }
         }
         for token in tokens
-    ]
-    
+    ])
+
+def _enviar_expo_push_data(tokens: list, tipo: str, data_extra: Optional[Dict[str, Any]] = None):
+    # Data-only: sin title/body/sound. priority=high para que FCM intente
+    # despertar la app en background (aun asi Expo no es confiable ahi; el
+    # canal nativo con plataforma='android' es el camino robusto).
+    _post_expo([
+        {
+            "to": token,
+            "priority": "high",
+            "data": {
+                "tipo": tipo,
+                **(data_extra or {})
+            }
+        }
+        for token in tokens
+    ])
+
+def _payload_nativo(plataforma: str, tipo: str, titulo: Optional[str], mensaje: Optional[str], data_extra: Optional[Dict[str, Any]]):
+    if plataforma == 'android':
+        data = {"tipo": tipo, "extra": data_extra}
+        if titulo is not None:
+            data.update({"title": titulo, "body": mensaje})
+        return {"data": data}
+    if plataforma == 'ios':
+        if titulo is not None:
+            return {"aps": {"alert": {"title": titulo, "body": mensaje}}, "tipo": tipo, "extra": data_extra}
+        return {"aps": {"content-available": 1}, "tipo": tipo, "extra": data_extra}
+    return None
+
+def _enviar_azure_nh(native_tokens: list, tipo: str, titulo: Optional[str], mensaje: Optional[str], data_extra: Optional[Dict[str, Any]]):
+    # Azure Notification Hubs → FCM (Android) / APNs (iOS)
+    # Configuración externa en el portal de Azure NH (sin cambios de código):
+    #   Android → Firebase Console → Project Settings → Cloud Messaging → Server Key → Azure NH
+    #   iOS     → developer.apple.com → Keys → APNs Key (.p8) → Azure NH
+    hub_name = settings.AZURE_NH_NAME
+    conn_str = settings.AZURE_NH_CONNECTION_STRING
+    if not (conn_str and hub_name and "sb://" in conn_str):
+        return
+    endpoint, key_name, key_value = _parsear_connection_string(conn_str)
+    url = f"{endpoint}{hub_name}/messages/?direct&api-version=2015-01"
+    auth_token = _generar_sas_token(endpoint, key_name, key_value)
+    for device in native_tokens:
+        plataforma = device['plataforma']
+        token = device['token']
+        payload = _payload_nativo(plataforma, tipo, titulo, mensaje, data_extra)
+        if payload is None:
+            continue
+        headers = {
+            "Authorization": auth_token,
+            "Content-Type": "application/json;charset=utf-8",
+            "ServiceBusNotification-DeviceHandle": token,
+            "ServiceBusNotification-Format": "gcm" if plataforma == 'android' else "apple"
+        }
+        try:
+            response = requests.post(url, headers=headers, json=payload, timeout=(3, 10))
+            if response.status_code in (200, 201):
+                logger.info(f"Push Azure NH enviada a {plataforma} ({token[:10]}...)")
+            else:
+                logger.error(f"Fallo Push Azure NH ({response.status_code}): {response.text}")
+        except Exception as e:
+            logger.error(f"Error HTTP con Azure NH: {e}")
+
+def _tokens_de_usuario(usuario_id: UUID) -> list:
+    conn = get_connection()
     try:
-        response = requests.post(
-            EXPO_PUSH_URL,
-            json=messages,
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
-            timeout=(3, 10)
-        )
-        if response.status_code == 200:
-            results = response.json().get("data", [])
-            for i, result in enumerate(results):
-                if result.get("status") == "ok":
-                    logger.info(f"Expo Push enviada a {tokens[i][:20]}...")
-                else:
-                    logger.error(f"Expo Push rechazada para {tokens[i][:20]}...: {result}")
-        else:
-            logger.error(f"Error Expo Push API ({response.status_code}): {response.text}")
-    except Exception as e:
-        logger.error(f"Error HTTP comunicando con Expo Push: {e}")
+        with conn.cursor() as cur:
+            cur.execute("SELECT token, plataforma FROM device_tokens WHERE usuario_id = %s", (str(usuario_id),))
+            return [{"token": dict(row)['token'], "plataforma": dict(row)['plataforma']} for row in cur.fetchall()]
+    finally:
+        conn.close()
 
 
 def enviar_notificacion(
@@ -102,13 +173,6 @@ def enviar_notificacion(
                 (str(usuario_id), tipo, titulo, mensaje, data_json)
             )
             cur.fetchone()
-
-            # Buscar tokens del usuario para enviarle la push
-            cur.execute("SELECT token, plataforma FROM device_tokens WHERE usuario_id = %s", (str(usuario_id),))
-            rows = cur.fetchall()
-            # Type hint fix
-            tokens_dispositivos = [{"token": dict(row)['token'], "plataforma": dict(row)['plataforma']} for row in rows]
-            
             conn.commit()
     except Exception as e:
         conn.rollback()
@@ -117,6 +181,17 @@ def enviar_notificacion(
     finally:
         conn.close()
 
+    try:
+        tokens_dispositivos = _tokens_de_usuario(usuario_id)
+    except Exception as e:
+        logger.error(f"Error leyendo device tokens: {e}")
+        return False
+
+    _enviar_push(tokens_dispositivos, tipo, titulo, mensaje, data_extra)
+    return True
+
+
+def _enviar_push(tokens_dispositivos: list, tipo: str, titulo: Optional[str], mensaje: Optional[str], data_extra: Optional[Dict[str, Any]]):
     # ── Separar tokens por plataforma ────────────────────────────────────────
     expo_tokens   = [d['token'] for d in tokens_dispositivos if d['plataforma'] == 'expo']
     native_tokens = [d for d in tokens_dispositivos if d['plataforma'] in ('android', 'ios')]
@@ -124,50 +199,27 @@ def enviar_notificacion(
     # ── Canal 1: Expo Push Service ────────────────────────────────────────────
     # Funciona sin configuración adicional (Expo Go, builds de desarrollo).
     if expo_tokens:
-        _enviar_expo_push(expo_tokens, titulo, mensaje, tipo, data_extra)
+        if titulo is None:
+            _enviar_expo_push_data(expo_tokens, tipo, data_extra)
+        else:
+            _enviar_expo_push(expo_tokens, titulo, mensaje, tipo, data_extra)
 
     # ── Canal 2: Azure Notification Hubs → FCM (Android) / APNs (iOS) ────────
-    # Configuración externa en el portal de Azure NH (sin cambios de código):
-    #   Android → Firebase Console → Project Settings → Cloud Messaging → Server Key → Azure NH
-    #   iOS     → developer.apple.com → Keys → APNs Key (.p8) → Azure NH
     if native_tokens:
-        hub_name = settings.AZURE_NH_NAME
-        conn_str = settings.AZURE_NH_CONNECTION_STRING
-        if conn_str and hub_name and "sb://" in conn_str:
-            endpoint, key_name, key_value = _parsear_connection_string(conn_str)
-            url = f"{endpoint}{hub_name}/messages/?direct&api-version=2015-01"
-            auth_token = _generar_sas_token(endpoint, key_name, key_value)
-            for device in native_tokens:
-                plataforma = device['plataforma']
-                token = device['token']
-                headers = {
-                    "Authorization": auth_token,
-                    "Content-Type": "application/json;charset=utf-8",
-                    "ServiceBusNotification-DeviceHandle": token
-                }
-                if plataforma == 'android':
-                    headers["ServiceBusNotification-Format"] = "gcm"
-                    payload = {
-                        "data": {"tipo": tipo, "title": titulo, "body": mensaje, "extra": data_extra}
-                    }
-                elif plataforma == 'ios':
-                    headers["ServiceBusNotification-Format"] = "apple"
-                    payload = {
-                        "aps": {"alert": {"title": titulo, "body": mensaje}},
-                        "tipo": tipo,
-                        "extra": data_extra
-                    }
-                else:
-                    continue
-                try:
-                    response = requests.post(url, headers=headers, json=payload, timeout=(3, 10))
-                    if response.status_code in (200, 201):
-                        logger.info(f"Push Azure NH enviada a {plataforma} ({token[:10]}...)")
-                    else:
-                        logger.error(f"Fallo Push Azure NH ({response.status_code}): {response.text}")
-                except Exception as e:
-                    logger.error(f"Error HTTP con Azure NH: {e}")
+        _enviar_azure_nh(native_tokens, tipo, titulo, mensaje, data_extra)
 
+
+def enviar_push_data(usuario_id: UUID, tipo: str, data_extra: Optional[Dict[str, Any]] = None):
+    """Push data-only: señal de sincronización para el agente del dispositivo
+    (p.ej. 'policy_changed'). No genera notificación visible ni fila en el
+    historial de notificaciones.
+    """
+    try:
+        tokens_dispositivos = _tokens_de_usuario(usuario_id)
+    except Exception as e:
+        logger.error(f"Error leyendo device tokens: {e}")
+        return False
+    _enviar_push(tokens_dispositivos, tipo, None, None, data_extra)
     return True
 
 def obtener_historial_notificaciones(usuario_id: UUID):

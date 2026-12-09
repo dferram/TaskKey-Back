@@ -18,6 +18,8 @@ el bloqueo y reporta consumo.
 - [ ] **1.3** Aplicar `migrations/002_pantallas_conectadas.sql` — revisar datos
   existentes antes: hace backfill de `earned_keys`/`earned_minutes` con valores
   actuales (no históricos) y traduce `sleep_days` Mon→Lun.
+- [ ] **1.3b** Aplicar `migrations/003_bloqueo_dispositivo.sql` — solo agrega
+  columna y tabla nuevas, sin backfill; segura de correr directo.
 - [ ] **1.4** `git push origin main` → deploy automático a Azure
   (`.github/workflows/main.yml` corre en push a `main`). Hacerlo DESPUÉS de las
   migraciones o los endpoints nuevos responden 500.
@@ -35,65 +37,43 @@ el bloqueo y reporta consumo.
 
 ## Fase 3 — Decisiones para bloqueo de dispositivo (antes de codificar)
 
-- [ ] **3.1** ¿Solo Android o también iOS? iOS exige el entitlement
-  *Family Controls* de Apple (aprobación manual, puede tardar semanas).
-  Recomendación: Android primero.
-- [ ] **3.2** Confirmar si el front es Expo managed — el bloqueo nativo obliga
-  a *development build* + módulos nativos propios. No funciona en Expo Go.
-- [ ] **3.3** Modelo de autoridad: backend = fuente de verdad de política y
-  saldo; el dispositivo aplica el bloqueo y reporta consumo. El horario de
-  sueño se evalúa en hora local del teléfono.
-- [ ] **3.4** Catálogo de apps:
-  - A) agregar `package` real al `APP_CATALOG` fijo de `app/routers/policies.py`
-    (rápido, cubre las 10 apps de hoy)
-  - B) el dispositivo hijo reporta sus apps instaladas y el padre elige de esa
-    lista real (robusto, cualquier app)
-  - Recomendación: A primero, B como mejora posterior.
+- [x] **3.1** Android primero (recomendación del plan aplicada). iOS exige el
+  entitlement *Family Controls* de Apple (aprobación manual, puede tardar
+  semanas) — queda como mejora posterior.
+- [x] **3.2** Confirmado: el front es Expo managed (sin `android/` ni `ios/`;
+  `app.config.js` + plugins en `app.json`). El bloqueo nativo obliga a
+  *development build* + módulos nativos propios. No funciona en Expo Go.
+- [x] **3.3** Modelo de autoridad implementado así: backend = fuente de verdad
+  de política y saldo; el dispositivo aplicará el bloqueo y reportará consumo.
+  `/actividad/mi-politica` entrega el horario de sueño crudo para evaluarlo en
+  hora local del teléfono.
+- [x] **3.4** Opción A implementada: `APP_CATALOG` en `app/routers/policies.py`
+  ya incluye el `package` real de Android por app, y `mi-politica` devuelve
+  `apps_bloqueadas` con esos paquetes. La opción B (apps instaladas reportadas
+  por el dispositivo + tabla `installed_apps`) queda como mejora posterior.
 
-## Fase 4 — Backend del bloqueo (este repo)
+## Fase 4 — Backend del bloqueo (este repo) — **hecho**
 
-- [ ] **4.1** `migrations/003_bloqueo_dispositivo.sql`:
-
-  ```sql
-  ALTER TABLE device_policies
-      ADD COLUMN IF NOT EXISTS blocked_now BOOLEAN NOT NULL DEFAULT FALSE;
-
-  CREATE TABLE IF NOT EXISTS screen_time_events (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      child_id UUID NOT NULL REFERENCES children(id),
-      event_id TEXT NOT NULL UNIQUE,        -- idempotency key del dispositivo
-      minutes INTEGER NOT NULL CHECK (minutes > 0),
-      reported_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  );
-
-  -- Si va la opción 3.4B:
-  CREATE TABLE IF NOT EXISTS installed_apps (
-      child_id UUID NOT NULL REFERENCES children(id),
-      package_name TEXT NOT NULL,
-      app_name TEXT,
-      reported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      PRIMARY KEY (child_id, package_name)
-  );
-  ```
-
-- [ ] **4.2** `GET /actividad/mi-politica` (token hijo, `get_current_child`):
-  política completa + estado `{blocked_now, sin_minutos, apps_bloqueadas[]}`.
-  Hoy `/policies/{child_id}` solo acepta token de padre.
-- [ ] **4.3** `POST /actividad/consumo` (token hijo): body `{event_id, minutes}`
-  → débito atómico `SELECT ... FOR UPDATE` +
-  `UPDATE ... SET available_screen_time_minutes = GREATEST(0, available_screen_time_minutes - %s)`;
-  `event_id` duplicado = no-op (idempotencia ante reintentos); responde el saldo
-  real del servidor.
-- [ ] **4.4** `PUT /policies/{child_id}/bloqueo` (token padre): `blocked_now`
-  on/off — botón "bloquear ya" del padre.
-- [ ] **4.5** Push data-only `policy_changed` al hijo al hacer `PUT /policies/...`
-  o `/bloqueo`: el dispositivo hijo debe registrar su token FCM con
-  `plataforma='android'` (Expo push no despierta apps en background de forma
-  confiable; el canal nativo ya existe en `app/services/notifications.py`).
-- [ ] **4.6** Rate limiting (`@limiter.limit`) en los endpoints nuevos — un
-  agente con loop roto no debe tumbar la API.
-- [ ] **4.7** Tests estilo `tests/` actual (DB mockeada): consumo atómico con
-  piso en 0, idempotencia por `event_id`, auth hijo-vs-padre, `blocked_now`.
+- [x] **4.1** `migrations/003_bloqueo_dispositivo.sql` creada (`blocked_now` +
+  `screen_time_events`; sin `installed_apps` porque se aplicó 3.4A). Pendiente
+  de correr contra Azure junto con las demás en la Fase 1.
+- [x] **4.2** `GET /actividad/mi-politica` (token hijo): política completa +
+  `blocked_now`, `sin_minutos` y `apps_bloqueadas[]` con paquetes reales.
+- [x] **4.3** `POST /actividad/consumo` (token hijo): `{event_id, minutes}` →
+  `INSERT ... ON CONFLICT (event_id) DO NOTHING` + lock `FOR UPDATE` sobre la
+  fila del hijo + `GREATEST(0, ...)`; duplicado = no-op que responde el saldo
+  real (`{saldo_minutos, sin_minutos, duplicado}`).
+- [x] **4.4** `PUT /policies/{child_id}/bloqueo` (token padre): `blocked_now`
+  on/off. Ya consumido por el botón "Bloquear ya" del perfil del hijo en
+  Taskey-Front.
+- [x] **4.5** Push data-only `policy_changed` vía `enviar_push_data()` en
+  `app/services/notifications.py`, enviada tras `PUT /policies/{id}` y
+  `PUT /policies/{id}/bloqueo` (después del commit). Pendiente en el
+  dispositivo: registrar token FCM con `plataforma='android'` (Fase 5).
+- [x] **4.6** Rate limiting en los endpoints nuevos: `mi-politica` y `consumo`
+  `20/minute`, `bloqueo` `10/minute`.
+- [x] **4.7** `tests/test_bloqueo.py`: consumo atómico con piso en 0,
+  idempotencia por `event_id`, auth hijo-vs-padre, `blocked_now`.
 
 ## Fase 5 — Agente en el dispositivo (repo Taskey-Front)
 
@@ -116,7 +96,8 @@ el bloqueo y reporta consumo.
   → bloqueo; `blocked_now` → bloqueo inmediato.
 - [ ] **6.2** Edge cases: cambio de hora del teléfono, reinstalación de la app,
   rotación del token FCM.
-- [ ] **6.3** Actualizar `docs/ESQUEMA_DB.md` + `docs/PANTALLAS_CONECTADAS.md`.
+- [x] **6.3** `docs/ESQUEMA_DB.md` + `docs/PANTALLAS_CONECTADAS.md` actualizados
+  con `blocked_now`, `screen_time_events` y los contratos nuevos.
 - [ ] **6.4** Deploy: migración 003 → push a `main` → `API_URL` del front →
   prueba en dispositivo físico.
 
