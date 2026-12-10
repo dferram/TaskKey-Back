@@ -36,7 +36,8 @@ Las recompensas son el historial de lo ganado al verificar tareas, no una tienda
 
 Por instrucción del usuario no se conecta con Azure ni se aplican migraciones en esta tarea. La base temporal creada durante el trabajo se detuvo y eliminó.
 
-Antes de usar este código contra Azure, revisar/aplicar en orden:
+Antes de usar este código contra Azure, revisar/aplicar en orden (en una base
+vacía, empezar por `migrations/000_schema_base.sql`):
 
 1. `migrations/001_recompensas_logros_avatar.sql` (ya existía en el trabajo local).
 2. `migrations/002_pantallas_conectadas.sql` (color de tarea, horario habilitado y valores de premios acreditados).

@@ -128,9 +128,37 @@ El servidor estará disponible en `http://localhost:8000`.
 
 ---
 
+## Desarrollo local (backend + Postgres real)
+
+Para pruebas locales con datos reales (sin tocar Azure):
+
+```bash
+# 1. Postgres local — Docker o una instancia nativa en :5432
+docker compose up -d        # levanta postgres:16 en localhost:5432
+
+# 2. Variables de entorno (apunta a la DB local)
+cp .env.example .env
+
+# 3. Crear la base y aplicar migraciones en orden (000 -> 003)
+./scripts/dev_db.sh         # --reset para borrar y recrear desde cero
+
+# 4. Dependencias y servidor
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+uvicorn app.main:app --reload
+
+# 5. Tests (mockean la DB; no necesitan Postgres)
+pytest tests/
+```
+
+`migrations/000_schema_base.sql` crea el esquema desde cero en una base vacía;
+las migraciones 001-003 reproducen los cambios posteriores igual que en Azure.
+
+---
+
 ## Variables de Entorno
 
-Crea un archivo `.env` en la raíz del proyecto:
+Crea un archivo `.env` en la raíz del proyecto (ver `.env.example`):
 
 ```env
 # Conexión a PostgreSQL
@@ -144,6 +172,10 @@ DB_PORT=5432
 SECRET_KEY=tu_clave_secreta_aqui
 ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
+
+# Push nativas vía Azure Notification Hubs (vacío = deshabilitado en local)
+AZURE_NH_CONNECTION_STRING=
+AZURE_NH_NAME=
 ```
 
 ---

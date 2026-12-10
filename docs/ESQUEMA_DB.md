@@ -8,7 +8,9 @@ tu base real de Azure antes de desplegar.
 
 Las columnas marcadas **(nueva)** requieren correr `migrations/001_*.sql`,
 `migrations/002_*.sql` y `migrations/003_*.sql` — sin eso, cualquier endpoint
-que las use responde 500.
+que las use responde 500. Para una base **vacía** (desarrollo local, un futuro
+deploy nuevo), `migrations/000_schema_base.sql` crea las tablas base y
+`./scripts/dev_db.sh` aplica todo en orden.
 
 ## `padres`
 | Columna | Usada en |

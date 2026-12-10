@@ -1,0 +1,16 @@
+# Postgres local para desarrollo/pruebas del backend.
+# Uso: docker compose up -d   →   psql en localhost:5432 (ver .env.example)
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: taskkey
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - taskkey_pgdata:/var/lib/postgresql/data
+
+volumes:
+  taskkey_pgdata:
