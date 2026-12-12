@@ -78,3 +78,27 @@ def test_bloqueo_rechaza_token_de_hijo(client, fake_conn, child_token):
 def test_bloqueo_de_otra_familia_es_prohibido(client, fake_conn, padre_token):
     fake_conn.cursor_obj._results = [None]
     assert client.put(f'/policies/{CHILD}/bloqueo', json={'blocked_now': True}, headers=headers(padre_token)).status_code == 403
+
+
+def test_mi_politica_tolera_restricted_apps_como_json_string(client, fake_conn, child_token):
+    fake_conn.cursor_obj._results = [{'id': CHILD}, policy(restricted_apps='["1"]')]
+    data = client.get('/actividad/mi-politica', headers=headers(child_token)).json()
+    assert [a['id'] for a in data['apps_bloqueadas']] == ['1']
+
+
+def test_mi_politica_filtra_ids_que_no_estan_en_el_catalogo(client, fake_conn, child_token):
+    fake_conn.cursor_obj._results = [{'id': CHILD}, policy(restricted_apps=['999'])]
+    data = client.get('/actividad/mi-politica', headers=headers(child_token)).json()
+    assert data['apps_bloqueadas'] == []
+
+
+def test_consumo_requiere_event_id_no_vacio(client, fake_conn, child_token):
+    assert client.post('/actividad/consumo', json={'minutes': 5}, headers=headers(child_token)).status_code == 422
+    assert client.post('/actividad/consumo', json={'event_id': '', 'minutes': 5}, headers=headers(child_token)).status_code == 422
+    assert not fake_conn.cursor_obj.queries
+
+
+def test_bloqueo_crea_la_politica_si_el_hijo_no_tenia(client, fake_conn, padre_token):
+    fake_conn.cursor_obj._results = [{'id': CHILD}, policy(blocked_now=True)]
+    client.put(f'/policies/{CHILD}/bloqueo', json={'blocked_now': True}, headers=headers(padre_token))
+    assert 'INSERT INTO device_policies' in fake_conn.cursor_obj.queries[1][0]
