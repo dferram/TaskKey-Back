@@ -1,5 +1,5 @@
 from uuid import UUID
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr
 from datetime import datetime, date
 from typing import List, Optional
 
@@ -7,12 +7,12 @@ from typing import List, Optional
 class PadresRegister(BaseModel):
     nombre: str
     apellido: str
-    email: str
+    email: EmailStr
     password: str
 
 #Esquema de login de padres
 class PadresLogin(BaseModel):
-    email: str
+    email: EmailStr
     password: str
 
 #Esquema para actualizar perfil del padre
@@ -36,7 +36,7 @@ class PadresResponse(BaseModel):
     id: UUID
     nombre: str
     apellido: str
-    email: str
+    email: EmailStr
     created_at: datetime
     updated_at: datetime
     
