@@ -33,7 +33,7 @@ El proyecto sigue una arquitectura por capas:
 ```
 Request (HTTP)
   └─► Router          ← define endpoints y valida entrada
-        └─► Service       ← lógica de negocio (en desarrollo)
+        └─► Service       ← lógica de negocio
               └─► Database    ← conexión directa a PostgreSQL (psycopg2)
 ```
 
@@ -49,8 +49,9 @@ TaskKey-Back1/
 │   │   └── auth_padres.py  #   └─ Registro, login, perfil del padre
 │   ├── schemas/            # Esquemas Pydantic (request/response)
 │   │   └── padres.py       #   └─ PadresRegister, PadresLogin, TokenResponse
-│   ├── services/           # Lógica de negocio (en desarrollo)
-│   ├── models/             # Modelos de dominio (en desarrollo)
+│   ├── services/           # Lógica de negocio (push, políticas de dispositivo)
+│   ├── models/             # Vacío a propósito: se usa SQL crudo con psycopg2
+│   │                       #   (el esquema vive en docs/ESQUEMA_DB.md y migrations/)
 │   └── utils/
 │       ├── security.py     # Hash, verificación de contraseña, JWT
 │       └── dependencies.py # Dependencias de autenticación (OAuth2)
@@ -69,7 +70,73 @@ TaskKey-Back1/
 |---|---|---|---|
 | `POST` | `/auth_padres/register` | Registrar un nuevo padre | No |
 | `POST` | `/auth_padres/login` | Iniciar sesión | No |
-| `GET` | `/auth_padres/me` | Obtener perfil del padre con sus hijos | Bearer Token |
+| `GET` | `/auth_padres/me` | Obtener perfil del padre con sus hijos | Padre |
+| `PUT` | `/auth_padres/me` | Actualizar nombre/apellido del padre | Padre |
+
+### Autenticación de Hijos (`/auth_hijos`)
+
+| Método | Ruta | Descripción | Auth |
+|---|---|---|---|
+| `POST` | `/auth_hijos/login` | Vincular el dispositivo del hijo con su código | No |
+| `GET` | `/auth_hijos/me` | Obtener perfil del hijo autenticado | Hijo |
+
+### Hijos (`/hijos`)
+
+| Método | Ruta | Descripción | Auth |
+|---|---|---|---|
+| `POST` | `/hijos/` | Crear un hijo (genera código de vinculación) | Padre |
+| `GET` | `/hijos/` | Listar los hijos del padre | Padre |
+| `GET` | `/hijos/{hijo_id}` | Obtener el detalle de un hijo | Padre |
+| `PUT` | `/hijos/{hijo_id}` | Actualizar los datos de un hijo | Padre |
+| `DELETE` | `/hijos/{hijo_id}` | Eliminar un hijo | Padre |
+| `POST` | `/hijos/{hijo_id}/codigo` | Generar un nuevo código de vinculación | Padre |
+
+### Tareas (`/tareas`)
+
+| Método | Ruta | Descripción | Auth |
+|---|---|---|---|
+| `POST` | `/tareas/` | Crear una tarea | Padre |
+| `GET` | `/tareas/` | Listar las tareas del padre con sus asignaciones | Padre |
+| `GET` | `/tareas/mis-tareas` | Listar las tareas asignadas al hijo | Hijo |
+| `GET` | `/tareas/mi-progreso` | Progreso y racha del hijo | Hijo |
+| `GET` | `/tareas/{task_id}` | Obtener una tarea con sus asignaciones | Padre |
+| `PUT` | `/tareas/{task_id}` | Actualizar una tarea | Padre |
+| `DELETE` | `/tareas/{task_id}` | Eliminar una tarea y sus asignaciones | Padre |
+| `POST` | `/tareas/{task_id}/asignar` | Asignar una tarea a un hijo | Padre |
+| `DELETE` | `/tareas/asignaciones/{assignment_id}` | Desasignar una tarea de un hijo | Padre |
+| `PUT` | `/tareas/asignaciones/{assignment_id}/estado` | Cambiar el estado de una asignación (verificar) | Padre |
+| `PUT` | `/tareas/asignaciones/{assignment_id}/estado/child` | El hijo marca su tarea en progreso/completada | Hijo |
+
+### Políticas del dispositivo (`/policies`)
+
+| Método | Ruta | Descripción | Auth |
+|---|---|---|---|
+| `GET` | `/policies/catalogo/apps` | Catálogo de apps bloqueables | Padre |
+| `GET` | `/policies/{child_id}` | Obtener la política del dispositivo de un hijo | Padre |
+| `PUT` | `/policies/{child_id}` | Actualizar la política (horario, apps, minutos) | Padre |
+| `PUT` | `/policies/{child_id}/bloqueo` | Activar/desactivar el bloqueo inmediato | Padre |
+
+### Notificaciones (`/api/notificaciones`)
+
+| Método | Ruta | Descripción | Auth |
+|---|---|---|---|
+| `POST` | `/api/notificaciones/token` | Registrar el token push del dispositivo | Padre/Hijo |
+| `GET` | `/api/notificaciones` | Historial de notificaciones del usuario | Padre/Hijo |
+| `PUT` | `/api/notificaciones/leidas` | Marcar notificaciones como leídas | Padre/Hijo |
+| `POST` | `/api/notificaciones/test` | Enviar una notificación de prueba | Padre |
+
+### Actividad del hijo (`/actividad`)
+
+| Método | Ruta | Descripción | Auth |
+|---|---|---|---|
+| `GET` | `/actividad/mi-resumen` | Perfil, política y progreso del hijo | Hijo |
+| `GET` | `/actividad/mis-recompensas` | Llaves, minutos e historial de recompensas | Hijo |
+| `GET` | `/actividad/mis-logros` | Logros calculados a partir del progreso | Hijo |
+| `GET` | `/actividad/mi-progreso-mensual` | Cumplimiento de los últimos tres meses | Hijo |
+| `GET` | `/actividad/avatares` | Catálogo de avatares disponibles | Hijo |
+| `PUT` | `/actividad/mi-avatar` | Elegir el avatar del hijo | Hijo |
+| `GET` | `/actividad/mi-politica` | Política y estado de bloqueo para el agente | Hijo |
+| `POST` | `/actividad/consumo` | Débito de minutos reportado por el dispositivo | Hijo |
 
 > Documentación interactiva disponible en `/docs` (Swagger UI) o `/redoc` cuando el servidor está corriendo.
 

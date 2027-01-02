@@ -13,9 +13,6 @@ class NotificacionBase(BaseModel):
     mensaje: str
     data_extra: Optional[Dict[str, Any]] = None
 
-class NotificacionCreate(NotificacionBase):
-    usuario_id: UUID
-
 class NotificacionResponse(NotificacionBase):
     id: UUID
     usuario_id: UUID
