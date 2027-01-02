@@ -78,3 +78,34 @@ def test_get_me_padre_success(client, fake_conn, padre_token):
 
     assert response.status_code == 200
     assert response.json()["email"] == "ana@test.com"
+
+
+def test_update_me_padre_actualiza_solo_los_campos_enviados(client, fake_conn, padre_token):
+    fake_conn.cursor_obj._results = [_padre_row(nombre="Nuevo")]
+
+    response = client.put(
+        "/auth_padres/me",
+        json={"nombre": "Nuevo"},
+        headers={"Authorization": f"Bearer {padre_token}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["nombre"] == "Nuevo"
+    update, params = fake_conn.cursor_obj.queries[-1]
+    assert "UPDATE padres" in update
+    assert "nombre = %s" in update
+    assert "apellido" not in update
+    assert params[0] == "Nuevo"
+    assert params[-1] == "11111111-1111-1111-1111-111111111111"
+    assert fake_conn.committed
+
+
+def test_update_me_padre_sin_campos_da_400(client, fake_conn, padre_token):
+    response = client.put(
+        "/auth_padres/me",
+        json={},
+        headers={"Authorization": f"Bearer {padre_token}"},
+    )
+
+    assert response.status_code == 400
+    assert not fake_conn.cursor_obj.queries
