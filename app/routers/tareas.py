@@ -1,3 +1,4 @@
+import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.services.notifications import enviar_notificacion
 from app.schemas.tareas import TaskCreate, TaskUpdate, TaskResponse, TaskAssignmentCreate, TaskAssignmentUpdateStatus, TaskAssignmentResponse, TaskWithAssignmentsResponse, ProgresoResponse
@@ -5,6 +6,8 @@ from app.database import get_db
 from app.services.policies import ensure_device_policy
 from app.utils.dependencies import get_current_user, get_current_child
 from datetime import datetime, timezone, timedelta
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/tareas", tags=["tareas"])
 
@@ -346,7 +349,12 @@ def cambiar_estado_asignacion(assignment_id: str, data: TaskAssignmentUpdateStat
                 (llaves_ganadas, minutos_ganados, assignment_id)
             )
 
-        conn.commit()
+    conn.commit()
+    cursor.close()
+
+    # La notificación va después del commit: enviar_notificacion hace HTTP a
+    # Expo/Azure y no debe mantener los locks FOR UPDATE de la transacción.
+    if data.status == "verified" and assignment["status"] != "verified":
         try:
             enviar_notificacion(
                 usuario_id=assignment["child_id"],
@@ -356,10 +364,7 @@ def cambiar_estado_asignacion(assignment_id: str, data: TaskAssignmentUpdateStat
                 data_extra={"assignment_id": str(assignment_id)}
             )
         except Exception as e:
-            print(f"Error enviando notificacion: {e}")
-
-    conn.commit()
-    cursor.close()
+            logger.error(f"Error enviando notificacion: {e}")
 
     return updated_assignment
 
@@ -398,25 +403,30 @@ def cambiar_estado_asignacion_hijo(assignment_id: str, data: TaskAssignmentUpdat
     )
     updated_assignment = cursor.fetchone()
 
-    conn.commit()
-
-    # == INICIO NOTIFICACION AL PADRE ==
+    # El parent_id se lee dentro de la transacción para poder notificar ya
+    # después del commit, sin mantener los locks durante la llamada HTTP.
+    parent_id = None
     if data.status == "completed" and assignment["status"] != "completed":
         cursor.execute("SELECT parent_id FROM tasks WHERE id = %s", (assignment["task_id"],))
         task = cursor.fetchone()
         if task:
-            try:
-                enviar_notificacion(
-                    usuario_id=task["parent_id"],
-                    tipo="TAREA_COMPLETADA",
-                    titulo="Tarea Completada",
-                    mensaje="Tu hijo ha marcado una tarea como completada. Revisa la evidencia.",
-                    data_extra={"assignment_id": str(assignment_id)}
-                )
-            except Exception as e:
-                print(f"Error enviando notificacion: {e}")
-    # == FIN NOTIFICACION ==
+            parent_id = task["parent_id"]
 
     conn.commit()
     cursor.close()
+
+    # == INICIO NOTIFICACION AL PADRE ==
+    if parent_id is not None:
+        try:
+            enviar_notificacion(
+                usuario_id=parent_id,
+                tipo="TAREA_COMPLETADA",
+                titulo="Tarea Completada",
+                mensaje="Tu hijo ha marcado una tarea como completada. Revisa la evidencia.",
+                data_extra={"assignment_id": str(assignment_id)}
+            )
+        except Exception as e:
+            logger.error(f"Error enviando notificacion: {e}")
+    # == FIN NOTIFICACION ==
+
     return updated_assignment
