@@ -42,7 +42,9 @@ async def register(request: Request, padres: PadresRegister, conn=Depends(get_db
 #Funcion para iniciar sesion de padres usando el esquema PadresLogin y devuelve el token de autenticacion
 async def login(request: Request, padres: PadresLogin, conn=Depends(get_db)):
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM padres WHERE email = %s", (padres.email,))
+    # LOWER a ambos lados: un padre registrado antes de la validación EmailStr
+    # puede tener el dominio en mayúsculas y debe poder entrar igual.
+    cursor.execute("SELECT * FROM padres WHERE LOWER(email) = LOWER(%s)", (padres.email,))
     padre = cursor.fetchone()
     cursor.close()
 
