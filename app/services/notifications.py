@@ -8,7 +8,7 @@ import urllib.parse
 import hmac
 import hashlib
 import base64
-from app.database import get_connection
+from app.database import get_connection, release_connection
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -27,7 +27,7 @@ def registrar_device_token(usuario_id: UUID, token: str, plataforma: str):
         logger.error(f"Error al guardar device token: {e}")
         raise e
     finally:
-        conn.close()
+        release_connection(conn)
 
 def _generar_sas_token(uri: str, key_name: str, key_value: str) -> str:
     target_uri = urllib.parse.quote_plus(uri).encode('utf-8')
@@ -154,7 +154,7 @@ def _tokens_de_usuario(usuario_id: UUID) -> list:
             cur.execute("SELECT token, plataforma FROM device_tokens WHERE usuario_id = %s", (str(usuario_id),))
             return [{"token": dict(row)['token'], "plataforma": dict(row)['plataforma']} for row in cur.fetchall()]
     finally:
-        conn.close()
+        release_connection(conn)
 
 
 def enviar_notificacion(
@@ -179,7 +179,7 @@ def enviar_notificacion(
         logger.error(f"Error al guardar notificación: {e}")
         return False
     finally:
-        conn.close()
+        release_connection(conn)
 
     try:
         tokens_dispositivos = _tokens_de_usuario(usuario_id)
@@ -233,7 +233,7 @@ def obtener_historial_notificaciones(usuario_id: UUID):
             # Convertimos a dict para que FastAPI pueda serializar correctamente con response_model
             return [dict(row) for row in cur.fetchall()]
     finally:
-        conn.close()
+        release_connection(conn)
 
 def marcar_como_leidas(notificacion_ids: List[UUID], usuario_id: UUID):
     if not notificacion_ids: return
@@ -248,4 +248,4 @@ def marcar_como_leidas(notificacion_ids: List[UUID], usuario_id: UUID):
             )
             conn.commit()
     finally:
-        conn.close()
+        release_connection(conn)
