@@ -11,13 +11,24 @@ import app.database as database_module
 from tests.conftest import FakeConnection
 
 
-def test_get_db_hace_rollback_y_cierra_la_conexion_si_el_handler_falla(monkeypatch):
+def test_get_db_hace_rollback_y_devuelve_la_conexion_al_pool_si_el_handler_falla(monkeypatch):
     """
     Prueba app.database.get_db directamente (sin pasar por el override de
     los tests), para probar el rollback real que usa produccion.
     """
     fake = FakeConnection()
+
+    class _FakePool:
+        def __init__(self):
+            self.devueltas = []
+
+        def putconn(self, conn):
+            self.devueltas.append(conn)
+            conn.close()
+
+    pool = _FakePool()
     monkeypatch.setattr(database_module, "get_connection", lambda: fake)
+    monkeypatch.setattr(database_module, "_pool", pool)
 
     generador = database_module.get_db()
     conn = next(generador)
@@ -29,6 +40,7 @@ def test_get_db_hace_rollback_y_cierra_la_conexion_si_el_handler_falla(monkeypat
         generador.throw(ValueError("columna no existe"))
 
     assert fake.rolled_back is True
+    assert pool.devueltas == [fake]
     assert fake.closed is True
 
 
